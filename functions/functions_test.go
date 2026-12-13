@@ -1,8 +1,11 @@
 package functions
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestIsValidURL(t *testing.T) {
@@ -13,111 +16,153 @@ func TestIsValidURL(t *testing.T) {
 	}{
 		{"valid https", "https://example.com/script.js", true},
 		{"valid http", "http://example.com/app.js", true},
-		{"valid with path", "https://cdn.example.com/js/bundle.min.js", true},
-		{"invalid empty", "", false},
-		{"invalid no protocol", "example.com/file.js", false},
-		// Note: url.ParseRequestURI accepts "https://" as valid, so this is actually true
-		{"invalid just protocol", "https://", true},
+		{"valid with port", "http://localhost:8080/bundle.js", true},
+		{"empty", "", false},
+		{"no protocol", "example.com/file.js", false},
+		{"just protocol", "https://", false},
+		{"other scheme", "file:///etc/passwd", false},
+		{"javascript scheme", "javascript:alert(1)", false},
+		{"host only", "https://example.com", true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := IsValidURL(tt.url)
-			if result != tt.expected {
-				t.Errorf("IsValidURL(%q) = %v, want %v", tt.url, result, tt.expected)
+			if got := IsValidURL(tt.url); got != tt.expected {
+				t.Errorf("IsValidURL(%q) = %v, want %v", tt.url, got, tt.expected)
 			}
 		})
 	}
 }
 
-func TestShouldBeautify(t *testing.T) {
+func TestGet(t *testing.T) {
+	t.Run("returns the body on 200", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("User-Agent") == "" {
+				t.Error("request has no User-Agent")
+			}
+			w.Write([]byte("window.open(u);"))
+		}))
+		defer srv.Close()
+
+		body, err := Get(srv.URL, 5*time.Second)
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		if body != "window.open(u);" {
+			t.Errorf("body = %q", body)
+		}
+	})
+
+	t.Run("fails on non-2xx", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "nope", http.StatusNotFound)
+		}))
+		defer srv.Close()
+
+		if _, err := Get(srv.URL, 5*time.Second); err == nil {
+			t.Fatal("expected an error for a 404 response")
+		} else if !strings.Contains(err.Error(), "404") {
+			t.Errorf("error %q should mention the status code", err)
+		}
+	})
+
+	t.Run("fails on an unreachable server", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		srv.Close() // shut down immediately so nothing listens
+
+		if _, err := Get(srv.URL, 1*time.Second); err == nil {
+			t.Fatal("expected an error for a dead server")
+		}
+	})
+
+	t.Run("times out", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(500 * time.Millisecond)
+		}))
+		defer srv.Close()
+
+		if _, err := Get(srv.URL, 50*time.Millisecond); err == nil {
+			t.Fatal("expected a timeout error")
+		}
+	})
+
+	t.Run("rejects oversized bodies", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Write(make([]byte, MaxBodyBytes+1))
+		}))
+		defer srv.Close()
+
+		if _, err := Get(srv.URL, 30*time.Second); err == nil {
+			t.Fatal("expected an error for a body over MaxBodyBytes")
+		}
+	})
+
+	t.Run("rejects an invalid URL before any request", func(t *testing.T) {
+		if _, err := Get("http://[::1]:namedport", 1*time.Second); err == nil {
+			t.Fatal("expected a request-construction error")
+		}
+	})
+}
+
+func TestLooksLikeHTML(t *testing.T) {
 	tests := []struct {
-		name     string
-		code     string
-		expected bool
+		name string
+		body string
+		want bool
 	}{
-		{
-			name:     "minified single line",
-			code:     "!function(){var a=1,b=2}();",
-			expected: true,
-		},
-		{
-			name:     "minified few lines",
-			code:     "(function(){\nvar x=1;\n})();",
-			expected: true,
-		},
-		{
-			name: "normal formatted code",
-			code: `function test() {
-    var x = 1;
-    return x;
-}`,
-			// Code with 4+ newlines is considered not minified (threshold is MaxLinesConsideredMinified = 5)
-			expected: true, // Actually returns true because it has only 3 newlines (< 5)
-		},
-		{
-			name:     "empty",
-			code:     "",
-			expected: true,
-		},
+		{"doctype", "<!DOCTYPE html><html><body>x</body></html>", true},
+		{"html with leading space", "\n  <html><head></head></html>", true},
+		{"html with a BOM", "\xEF\xBB\xBF<html></html>", true},
+		{"uppercase", "<HTML><BODY>x</BODY></HTML>", true},
+		{"javascript", "window.open(u);", false},
+		{"javascript that starts with a tag", "<div>{x}</div>", false},
+		{"json", `{"a":1}`, false},
+		{"empty", "", false},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := ShouldBeautify(tt.code)
-			if result != tt.expected {
-				t.Errorf("ShouldBeautify() = %v, want %v", result, tt.expected)
+			if got := LooksLikeHTML(tt.body); got != tt.want {
+				t.Errorf("LooksLikeHTML(%q) = %v, want %v", tt.body, got, tt.want)
 			}
 		})
 	}
 }
 
-func TestBeautifyJS(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		wantMore bool // true if output should have more newlines than input
-	}{
-		{
-			name:     "simple minified",
-			input:    "function f(){var x=1;return x}",
-			wantMore: true,
-		},
-		{
-			name:     "already formatted",
-			input:    "function f() {\n\tvar x = 1;\n\treturn x;\n}",
-			wantMore: false,
-		},
-		{
-			name:     "invalid js returns original",
-			input:    "this is not javascript @#$%",
-			wantMore: false,
-		},
-	}
+func TestText(t *testing.T) {
+	t.Run("plain source is returned as is", func(t *testing.T) {
+		src := "const p = new URLSearchParams(location.search);\n"
+		got, err := Text([]byte(src))
+		if err != nil || got != src {
+			t.Errorf("Text() = %q, %v", got, err)
+		}
+	})
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			output := BeautifyJS(tt.input)
-			
-			if tt.wantMore {
-				inputNewlines := strings.Count(tt.input, "\n")
-				outputNewlines := strings.Count(output, "\n")
-				if outputNewlines <= inputNewlines && len(output) > 0 {
-					t.Errorf("expected beautified output to have more newlines")
-				}
-			} else {
-				// For invalid JS or already formatted, should return original
-				if output != tt.input && !tt.wantMore {
-					// This is OK for some cases where parser reformats
-					t.Logf("output differs from input (may be expected)")
-				}
-			}
-		})
-	}
-}
+	t.Run("UTF-8 BOM is kept so columns match the file", func(t *testing.T) {
+		// Editors hide the BOM but it is a byte in the file; the analysis
+		// drops it from columns itself, so Text must not rewrite the input.
+		src := "\xEF\xBB\xBFwindow.open(u);"
+		got, err := Text([]byte(src))
+		if err != nil || got != src {
+			t.Errorf("Text() = %q, %v", got, err)
+		}
+	})
 
-func TestGetFunctionExists(t *testing.T) {
-	// Test that Get function exists - compile will fail if it doesn't
-	// Actual HTTP fetching would require network access and is tested elsewhere
-	_ = Get // Reference to ensure function exists
+	t.Run("UTF-16 is rejected", func(t *testing.T) {
+		if _, err := Text([]byte{0xFF, 0xFE, 'a', 0x00}); err == nil {
+			t.Error("expected an error for UTF-16 input")
+		}
+	})
+
+	t.Run("binary is rejected", func(t *testing.T) {
+		if _, err := Text([]byte{0x00, 0x01, 0x02, 0x03}); err == nil {
+			t.Error("expected an error for binary input")
+		}
+	})
+
+	t.Run("NUL after the probe window is not rejected", func(t *testing.T) {
+		src := append([]byte(strings.Repeat("a", 2048)), 0x00)
+		if _, err := Text(src); err != nil {
+			t.Errorf("a NUL far into a large text file should not reject it: %v", err)
+		}
+	})
 }

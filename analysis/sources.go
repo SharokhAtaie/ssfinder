@@ -1,10 +1,7 @@
 // Package analysis scans JavaScript for DOM XSS sources and sinks.
 package analysis
 
-import (
-	"regexp"
-	"strings"
-)
+import "strings"
 
 // Source represents a DOM XSS source (user-controllable input).
 type Source struct {
@@ -12,32 +9,30 @@ type Source struct {
 	Pattern     string `json:"-"`
 	Description string
 	Category    string
-	Line        int
-	Snippet     string
+	Line        int    // 1-based line in the input
+	Col         int    // 1-based byte column in Line
+	Snippet     string // code around the match
+	Start       int    `json:"-"` // byte offset of the match in the input
+	End         int    `json:"-"`
 }
 
 // Predefined DOM XSS sources (user-controllable data).
 // Only attacker-controllable inputs that can directly reach sinks.
-var SourceDefinitions = []struct {
-	Name        string
-	Pattern     string
-	Description string
-	Category    string
-}{
+var SourceDefinitions = []Definition{
 	// Browser URL properties - directly attacker-controlled
-	{"URLSearchParams", `(?:new\s+)?URLSearchParams\s*\(`, "URL params", "URL"},
+	{"URLSearchParams", `URLSearchParams\s*\(`, "URL params", "URL"},
 	{"searchParams.get", `searchParams\.get\s*\(`, "Get URL param", "URL"},
 	{"searchParams.getAll", `searchParams\.getAll\s*\(`, "Get all URL params", "URL"},
 
 	// Message - attacker can send cross-origin messages
-	{"postMessage listener", `(?:window\.)?addEventListener\s*\(\s*['"]message['"]`, "PostMessage listener", "Message"},
+	{"postMessage listener", `addEventListener\s*\(\s*['"]message['"]`, "PostMessage listener", "Message"},
 	{"postMessage wildcard", `\.postMessage\s*\([^,]+,\s*['"]\*['"]`, "postMessage with wildcard origin", "Message"},
-	{"MessageChannel", `new\s+MessageChannel\s*\(`, "MessageChannel creation", "Message"},
-	{"port.onmessage", `\.onmessage\s*=`, "Port message handler", "Message"},
+	{"MessageChannel", `MessageChannel\s*\(`, "MessageChannel creation", "Message"},
+	{"port.onmessage", `\.onmessage\s*=[^=]`, "Port message handler", "Message"},
 
 	// React / React Router
-	{"useSearchParams", `\buseSearchParams\s*\(`, "React Router query", "React"},
-	{"useParams", `\buseParams\s*\(`, "React Router params", "React"},
+	{"useSearchParams", `useSearchParams\s*\(`, "React Router query", "React"},
+	{"useParams", `useParams\s*\(`, "React Router params", "React"},
 
 	// Next.js / Vue Router
 	{"router.query", `router\.query\b`, "Next.js route query", "Router"},
@@ -51,57 +46,42 @@ var SourceDefinitions = []struct {
 	{"$page.params", `\$page\.params\b`, "SvelteKit page params", "Svelte"},
 }
 
-// compiledSourceRegexps holds pre-compiled regex patterns for performance.
-var compiledSourceRegexps []*regexp.Regexp
+var sourceRules = compile(SourceDefinitions)
 
-// init compiles all source regex patterns once at package initialization.
-func init() {
-	compiledSourceRegexps = make([]*regexp.Regexp, len(SourceDefinitions))
-	for i, d := range SourceDefinitions {
-		compiledSourceRegexps[i] = regexp.MustCompile(d.Pattern)
-	}
+// FindSources returns all source occurrences in code, in source order. Line
+// and column refer to code as given.
+func FindSources(code string) []Source {
+	return findSources(code, DefaultContext)
 }
 
-// FindSources returns all source occurrences in code. Line numbers are computed from
-// character offset (1 + newlines before match) so they match the actual file/response.
-func FindSources(code string) []Source {
-	var out []Source
-	for i, re := range compiledSourceRegexps {
-		def := SourceDefinitions[i]
-		locs := re.FindAllStringIndex(code, -1)
-		for _, loc := range locs {
-			lineNum := lineNumber(code, loc[0])
-			lineStart, lineEnd := lineBounds(code, loc[0])
-			lineContent := code[lineStart:lineEnd]
-			// Match may span multiple lines; ensure we don't slice with start > end
-			afterStart := loc[1]
-			if afterStart > lineEnd {
-				afterStart = lineEnd
-			}
-			afterMatch := code[afterStart:lineEnd]
-			if isAssignmentLHS(afterMatch) {
-				continue
-			}
-			startInLine := loc[0] - lineStart
-			endInLine := loc[1] - lineStart
-			if endInLine > len(lineContent) {
-				endInLine = len(lineContent)
-			}
-			snippet := extractSnippet(lineContent, startInLine, endInLine, 35)
-			out = append(out, Source{
-				Name:        def.Name,
-				Pattern:     def.Pattern,
-				Description: def.Description,
-				Category:    def.Category,
-				Line:        lineNum,
-				Snippet:     snippet,
-			})
-		}
+func findSources(code string, context int) []Source {
+	// A source that is being assigned to ("router.query = x") is a write, not
+	// a read of user input. Comparisons ("router.query == x") are reads.
+	hits := find(code, sourceRules, func(_, end int) bool {
+		return !isAssignmentLHS(code[end:])
+	})
+	idx := newLineIndex(code)
+	out := make([]Source, 0, len(hits))
+	for _, h := range hits {
+		line, start, end, col := idx.locate(h.start)
+		out = append(out, Source{
+			Name:        h.rule.Name,
+			Pattern:     h.rule.Pattern,
+			Description: h.rule.Description,
+			Category:    h.rule.Category,
+			Line:        line,
+			Col:         col,
+			Snippet:     extractSnippet(code[start:end], h.start-start, h.end-start, context),
+			Start:       h.start,
+			End:         h.end,
+		})
 	}
 	return out
 }
 
+// isAssignmentLHS reports whether rest (the text following a match) continues
+// with a plain assignment. "==" and "===" are comparisons, "=>" is an arrow.
 func isAssignmentLHS(rest string) bool {
 	rest = strings.TrimLeft(rest, " \t")
-	return strings.HasPrefix(rest, "=")
+	return strings.HasPrefix(rest, "=") && !strings.HasPrefix(rest, "==") && !strings.HasPrefix(rest, "=>")
 }

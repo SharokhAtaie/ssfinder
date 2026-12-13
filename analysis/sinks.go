@@ -1,29 +1,28 @@
 package analysis
 
-import "regexp"
-
 // Sink represents a dangerous DOM XSS sink.
 type Sink struct {
 	Name        string
 	Pattern     string `json:"-"`
 	Description string
 	Category    string
-	Line        int
-	Snippet     string
+	Line        int    // 1-based line in the input
+	Col         int    // 1-based byte column in Line
+	Snippet     string // code around the match
+	Start       int    `json:"-"` // byte offset of the match in the input
+	End         int    `json:"-"`
 }
 
 // SinkDefinitions define dangerous sinks for DOM XSS.
 // Only directly exploitable sinks are included to minimize false positives.
-var SinkDefinitions = []struct {
-	Name        string
-	Pattern     string
-	Description string
-	Category    string
-}{
+// Where a specific rule extends a generic one
+// (document.location.href = extends location.href =) the match is reported
+// once, by the specific rule.
+var SinkDefinitions = []Definition{
 	// Navigation / URL Redirection (CRITICAL)
-	{"location.href =", `(?:window\.)?location\.href\s*=[^=]`, "URL redirect", "Navigation"},
-	{"location.replace", `(?:window\.)?location\.replace\s*\(`, "URL replace", "Navigation"},
-	{"location.assign", `(?:window\.)?location\.assign\s*\(`, "URL assign", "Navigation"},
+	{"location.href =", `location\.href\s*=[^=]`, "URL redirect", "Navigation"},
+	{"location.replace", `location\.replace\s*\(`, "URL replace", "Navigation"},
+	{"location.assign", `location\.assign\s*\(`, "URL assign", "Navigation"},
 	{"window.open", `window\.open\s*\(`, "Window open", "Navigation"},
 	{"document.location =", `document\.location\s*=[^=]`, "Document location assignment", "Navigation"},
 	{"document.location.href =", `document\.location\.href\s*=[^=]`, "Document location href", "Navigation"},
@@ -57,44 +56,31 @@ var SinkDefinitions = []struct {
 	{"$.parseHTML", `\$\.parseHTML\s*\(`, "$.parseHTML()", "jQuery"},
 }
 
-// compiledSinkRegexps holds pre-compiled regex patterns for performance.
-var compiledSinkRegexps []*regexp.Regexp
+var sinkRules = compile(SinkDefinitions)
 
-// init compiles all sink regex patterns once at package initialization.
-func init() {
-	compiledSinkRegexps = make([]*regexp.Regexp, len(SinkDefinitions))
-	for i, d := range SinkDefinitions {
-		compiledSinkRegexps[i] = regexp.MustCompile(d.Pattern)
-	}
+// FindSinks returns all sink occurrences in code, in source order. Line and
+// column refer to code as given.
+func FindSinks(code string) []Sink {
+	return findSinks(code, DefaultContext)
 }
 
-// FindSinks returns all sink occurrences. Line numbers are computed from character offset.
-func FindSinks(code string) []Sink {
-	var out []Sink
-	for i, re := range compiledSinkRegexps {
-		def := SinkDefinitions[i]
-		locs := re.FindAllStringIndex(code, -1)
-		for _, loc := range locs {
-			lineNum := lineNumber(code, loc[0])
-			lineStart, lineEnd := lineBounds(code, loc[0])
-			lineContent := code[lineStart:lineEnd]
-			startInLine := loc[0] - lineStart
-			endInLine := loc[1] - lineStart
-			if endInLine > len(lineContent) {
-				endInLine = len(lineContent)
-			}
-			snippet := extractSnippet(lineContent, startInLine, endInLine, 35)
-			out = append(out, Sink{
-				Name:        def.Name,
-				Pattern:     def.Pattern,
-				Description: def.Description,
-				Category:    def.Category,
-				Line:        lineNum,
-				Snippet:     snippet,
-			})
-		}
+func findSinks(code string, context int) []Sink {
+	hits := find(code, sinkRules, nil)
+	idx := newLineIndex(code)
+	out := make([]Sink, 0, len(hits))
+	for _, h := range hits {
+		line, start, end, col := idx.locate(h.start)
+		out = append(out, Sink{
+			Name:        h.rule.Name,
+			Pattern:     h.rule.Pattern,
+			Description: h.rule.Description,
+			Category:    h.rule.Category,
+			Line:        line,
+			Col:         col,
+			Snippet:     extractSnippet(code[start:end], h.start-start, h.end-start, context),
+			Start:       h.start,
+			End:         h.end,
+		})
 	}
 	return out
 }
-
-
