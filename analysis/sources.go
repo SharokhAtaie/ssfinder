@@ -20,30 +20,44 @@ type Source struct {
 // Only attacker-controllable inputs that can directly reach sinks.
 var SourceDefinitions = []Definition{
 	// Browser URL properties - directly attacker-controlled
-	{"URLSearchParams", `URLSearchParams\s*\(`, "URL params", "URL"},
-	{"searchParams.get", `searchParams\.get\s*\(`, "Get URL param", "URL"},
-	{"searchParams.getAll", `searchParams\.getAll\s*\(`, "Get all URL params", "URL"},
+	{
+		Name:           "URLSearchParams",
+		Pattern:        `URLSearchParams\s*\(`,
+		ExcludePattern: `\bnew\s+URLSearchParams\s*\(\s*(?:\)|\{)`,
+		Description:    "URL params",
+		Category:       "URL",
+	},
+	{Name: "searchParams.get", Pattern: `searchParams\.get\s*\(`, Description: "Get URL param", Category: "URL"},
+	{Name: "searchParams.getAll", Pattern: `searchParams\.getAll\s*\(`, Description: "Get all URL params", Category: "URL"},
+	{Name: "location.hash", Pattern: `location\.hash\b`, ExcludePattern: `location\.hash\s*\+?=\s*[^=]`, Description: "location.hash", Category: "URL"},
+	{Name: "location.search", Pattern: `location\.search\b`, ExcludePattern: `location\.search\s*\+?=\s*[^=]`, Description: "location.search", Category: "URL"},
+	{Name: "location.href", Pattern: `location\.href\b`, ExcludePattern: `location\.href\s*\+?=\s*[^=]`, Description: "location.href read", Category: "URL"},
+	{Name: "location.pathname", Pattern: `location\.pathname\b`, ExcludePattern: `location\.pathname\s*\+?=\s*[^=]`, Description: "location.pathname", Category: "URL"},
+	{Name: "document.URL", Pattern: `document\.(?:URL|documentURI)\b`, Description: "document.URL", Category: "URL"},
+	{Name: "document.referrer", Pattern: `document\.referrer\b`, Description: "document.referrer", Category: "URL"},
+	{Name: "window.name", Pattern: `window\.name\b`, ExcludePattern: `window\.name\s*\+?=\s*[^=]`, Description: "window.name", Category: "URL"},
 
 	// Message - attacker can send cross-origin messages
-	{"postMessage listener", `addEventListener\s*\(\s*['"]message['"]`, "PostMessage listener", "Message"},
-	{"postMessage wildcard", `\.postMessage\s*\([^,]+,\s*['"]\*['"]`, "postMessage with wildcard origin", "Message"},
-	{"MessageChannel", `MessageChannel\s*\(`, "MessageChannel creation", "Message"},
-	{"port.onmessage", `\.onmessage\s*=[^=]`, "Port message handler", "Message"},
+	{Name: "postMessage listener", Pattern: `addEventListener\s*\(\s*['"]message['"]`, Description: "PostMessage listener", Category: "Message"},
+	{Name: "postMessage wildcard", Pattern: `\.postMessage\s*\([^,]+,\s*['"]\*['"]`, Description: "postMessage with wildcard origin", Category: "Message"},
+	{Name: "MessageChannel", Pattern: `MessageChannel\s*\(`, Description: "MessageChannel creation", Category: "Message"},
+	{Name: "port.onmessage", Pattern: `\.onmessage\s*=[^=]`, Description: "Port message handler", Category: "Message"},
 
 	// React / React Router
-	{"useSearchParams", `useSearchParams\s*\(`, "React Router query", "React"},
-	{"useParams", `useParams\s*\(`, "React Router params", "React"},
+	{Name: "useSearchParams", Pattern: `useSearchParams\s*\(`, Description: "React Router query", Category: "React"},
+	{Name: "useParams", Pattern: `useParams\s*\(`, Description: "React Router params", Category: "React"},
+	{Name: "useLocation", Pattern: `useLocation\s*\(`, Description: "React Router location", Category: "React"},
 
 	// Next.js / Vue Router
-	{"router.query", `router\.query\b`, "Next.js route query", "Router"},
-	{"route.query", `route\.query\b`, "Vue/React route query", "Router"},
-	{"route.params", `route\.params\b`, "Vue/React route params", "Router"},
-	{"$route.query", `\$route\.query\b`, "Vue route query", "Router"},
-	{"$route.params", `\$route\.params\b`, "Vue route params", "Router"},
+	{Name: "router.query", Pattern: `router\.query\b`, Description: "Next.js route query", Category: "Router"},
+	{Name: "route.query", Pattern: `route\.query\b`, Description: "Vue/React route query", Category: "Router"},
+	{Name: "route.params", Pattern: `route\.params\b`, Description: "Vue/React route params", Category: "Router"},
+	{Name: "$route.query", Pattern: `\$route\.query\b`, Description: "Vue route query", Category: "Router"},
+	{Name: "$route.params", Pattern: `\$route\.params\b`, Description: "Vue route params", Category: "Router"},
 
 	// Svelte / SvelteKit
-	{"$page.url", `\$page\.url\b`, "SvelteKit page URL", "Svelte"},
-	{"$page.params", `\$page\.params\b`, "SvelteKit page params", "Svelte"},
+	{Name: "$page.url", Pattern: `\$page\.url\b`, Description: "SvelteKit page URL", Category: "Svelte"},
+	{Name: "$page.params", Pattern: `\$page\.params\b`, Description: "SvelteKit page params", Category: "Svelte"},
 }
 
 var sourceRules = compile(SourceDefinitions)

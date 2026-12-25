@@ -11,16 +11,18 @@ import (
 // optional "window." prefix) so that the regexp engine can jump between
 // candidate positions instead of trying every byte of the input.
 type Definition struct {
-	Name        string
-	Pattern     string
-	Description string
-	Category    string
+	Name           string
+	Pattern        string
+	ExcludePattern string // RE2 regex; a match overlapping the hit suppresses it
+	Description    string
+	Category       string
 }
 
-// rule is a Definition with its compiled pattern.
+// rule is a Definition with its compiled patterns.
 type rule struct {
 	Definition
-	re *regexp.Regexp
+	re      *regexp.Regexp
+	exclude *regexp.Regexp
 }
 
 // hit is one match of a rule in the input.
@@ -33,9 +35,45 @@ type hit struct {
 func compile(defs []Definition) []rule {
 	rules := make([]rule, len(defs))
 	for i, d := range defs {
-		rules[i] = rule{Definition: d, re: regexp.MustCompile(d.Pattern)}
+		r := rule{Definition: d, re: regexp.MustCompile(d.Pattern)}
+		if d.ExcludePattern != "" {
+			r.exclude = regexp.MustCompile(d.ExcludePattern)
+		}
+		rules[i] = r
 	}
 	return rules
+}
+
+// How far around a match the exclusion pattern is checked. The bounded
+// window lets exclusions see both arguments ("setTimeout(() => ...") and
+// prefixes ("new URL...") without rescanning a whole minified line.
+const (
+	excludeBefore = 64
+	excludeAfter  = 256
+)
+
+// excludes reports whether r.ExcludePattern matches text overlapping the hit
+// at code[start:end]. Requiring overlap keeps an exclusion from an unrelated
+// statement nearby from suppressing the hit.
+func (r *rule) excludes(code string, start, end int) bool {
+	if r.exclude == nil {
+		return false
+	}
+	a := start - excludeBefore
+	if a < 0 {
+		a = 0
+	}
+	b := end + excludeAfter
+	if b > len(code) {
+		b = len(code)
+	}
+	for _, loc := range r.exclude.FindAllStringIndex(code[a:b], -1) {
+		s, e := a+loc[0], a+loc[1]
+		if s < end && start < e {
+			return true
+		}
+	}
+	return false
 }
 
 // find runs rules over code and returns the matches in source order. keep,
@@ -51,6 +89,9 @@ func find(code string, rules []rule, keep func(start, end int) bool) []hit {
 		r := &rules[i]
 		for _, loc := range r.re.FindAllStringIndex(code, -1) {
 			if !startsOnWordBoundary(code, loc[0]) {
+				continue
+			}
+			if r.excludes(code, loc[0], loc[1]) {
 				continue
 			}
 			if keep != nil && !keep(loc[0], loc[1]) {
