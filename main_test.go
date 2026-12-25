@@ -152,7 +152,7 @@ func TestCLIJSONReport(t *testing.T) {
 	}
 	doc := decode(t, out)
 
-	if doc.Summary.Files != 1 || doc.Summary.WithFindings != 1 || doc.Summary.Sources != 1 || doc.Summary.Sinks != 2 {
+	if doc.Summary.Files != 1 || doc.Summary.WithFindings != 1 || doc.Summary.Sources != 2 || doc.Summary.Sinks != 2 {
 		t.Errorf("summary wrong: %+v", doc.Summary)
 	}
 	if len(doc.Results) != 1 {
@@ -160,8 +160,9 @@ func TestCLIJSONReport(t *testing.T) {
 	}
 	r := doc.Results[0]
 
-	if len(r.Sources) != 1 || r.Sources[0].Name != "URLSearchParams" || r.Sources[0].Line != 1 || r.Sources[0].Col != 15 {
-		t.Errorf("source wrong: %+v", r.Sources)
+	if len(r.Sources) != 2 || r.Sources[0].Name != "URLSearchParams" || r.Sources[0].Line != 1 || r.Sources[0].Col != 15 ||
+		r.Sources[1].Name != "location.search" || r.Sources[1].Line != 1 || r.Sources[1].Col != 31 {
+		t.Errorf("sources wrong: %+v", r.Sources)
 	}
 	// Sinks grouped by severity: Navigation before DOM, each with position.
 	if len(r.Sinks) != 2 || r.Sinks[0].Name != "window.open" || r.Sinks[0].Line != 2 || r.Sinks[0].Col != 1 || r.Sinks[0].Severity != "critical" {

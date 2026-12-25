@@ -6,6 +6,15 @@ import (
 	"testing"
 )
 
+// sinkNames returns the sink rule names of a result.
+func sinkNames(r *Result) []string {
+	out := []string{}
+	for _, s := range r.Sinks {
+		out = append(out, s.Name)
+	}
+	return out
+}
+
 // names returns the rule names of a result, sources first then sinks.
 func names(r *Result) []string {
 	out := []string{}
@@ -27,7 +36,7 @@ func TestFindSources(t *testing.T) {
 		{
 			name:     "URLSearchParams",
 			code:     "const params = new URLSearchParams(window.location.search);",
-			expected: []string{"URLSearchParams"},
+			expected: []string{"URLSearchParams", "location.search"},
 		},
 		{
 			name:     "storage is not a source",
@@ -126,9 +135,9 @@ func TestFindSinks(t *testing.T) {
 		expected []string
 	}{
 		{
-			name:     "innerHTML is not reported",
+			name:     "innerHTML is reported",
 			code:     "element.innerHTML = userInput;",
-			expected: []string{},
+			expected: []string{"innerHTML ="},
 		},
 		{
 			name:     "location.href redirect",
@@ -156,9 +165,9 @@ func TestFindSinks(t *testing.T) {
 			expected: []string{"window.open"},
 		},
 		{
-			name:     "eval is not reported",
+			name:     "eval is reported",
 			code:     "eval(userInput);",
-			expected: []string{},
+			expected: []string{"eval"},
 		},
 		{
 			name:     "jQuery html sink",
@@ -184,7 +193,7 @@ func TestFindSinks(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := names(Run(tt.code, "test.js"))
+			got := sinkNames(Run(tt.code, "test.js"))
 			if strings.Join(got, "|") != strings.Join(tt.expected, "|") {
 				t.Errorf("sinks = %v, want %v", got, tt.expected)
 			}
@@ -226,7 +235,7 @@ func TestFindSinksOverlap(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := names(Run(tt.code, "test.js"))
+			got := sinkNames(Run(tt.code, "test.js"))
 			if strings.Join(got, "|") != strings.Join(tt.expected, "|") {
 				t.Errorf("sinks = %v, want %v", got, tt.expected)
 			}
@@ -243,7 +252,7 @@ func TestFindSourcesOverlap(t *testing.T) {
 }
 
 func TestRunOrderAndPositions(t *testing.T) {
-	code := "line1\n  location.href = u;\ndocument.write(w);\nconst p = new URLSearchParams();\n"
+	code := "line1\n  location.href = u;\ndocument.write(w);\nconst p = new URLSearchParams(q);\n"
 	result := Run(code, "test.js")
 
 	if result.Target != "test.js" {
@@ -264,7 +273,7 @@ func TestRunOrderAndPositions(t *testing.T) {
 	}
 
 	src := result.Sources[0]
-	if src.Line != 4 || src.Col != 15 || src.Snippet != "const p = new URLSearchParams();" {
+	if src.Line != 4 || src.Col != 15 || src.Snippet != "const p = new URLSearchParams(q);" {
 		t.Errorf("source at %d:%d %q, want 4:15", src.Line, src.Col, src.Snippet)
 	}
 }

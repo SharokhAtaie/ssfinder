@@ -20,40 +20,69 @@ type Sink struct {
 // once, by the specific rule.
 var SinkDefinitions = []Definition{
 	// Navigation / URL Redirection (CRITICAL)
-	{"location.href =", `location\.href\s*=[^=]`, "URL redirect", "Navigation"},
-	{"location.replace", `location\.replace\s*\(`, "URL replace", "Navigation"},
-	{"location.assign", `location\.assign\s*\(`, "URL assign", "Navigation"},
-	{"window.open", `window\.open\s*\(`, "Window open", "Navigation"},
-	{"document.location =", `document\.location\s*=[^=]`, "Document location assignment", "Navigation"},
-	{"document.location.href =", `document\.location\.href\s*=[^=]`, "Document location href", "Navigation"},
-	{"document.location.replace", `document\.location\.replace\s*\(`, "Document location replace", "Navigation"},
-	{"document.location.assign", `document\.location\.assign\s*\(`, "Document location assign", "Navigation"},
+	{Name: "location.href =", Pattern: `location\.href\s*=[^=]`, Description: "URL redirect", Category: "Navigation"},
+	{Name: "location.replace", Pattern: `location\.replace\s*\(`, Description: "URL replace", Category: "Navigation"},
+	{Name: "location.assign", Pattern: `location\.assign\s*\(`, Description: "URL assign", Category: "Navigation"},
+	{Name: "window.open", Pattern: `window\.open\s*\(`, Description: "Window open", Category: "Navigation"},
+	{Name: "window.location =", Pattern: `window\.location\s*=[^=]`, Description: "Window location assignment", Category: "Navigation"},
+	{Name: "document.location =", Pattern: `document\.location\s*=[^=]`, Description: "Document location assignment", Category: "Navigation"},
+	{Name: "document.location.href =", Pattern: `document\.location\.href\s*=[^=]`, Description: "Document location href", Category: "Navigation"},
+	{Name: "document.location.replace", Pattern: `document\.location\.replace\s*\(`, Description: "Document location replace", Category: "Navigation"},
+	{Name: "document.location.assign", Pattern: `document\.location\.assign\s*\(`, Description: "Document location assign", Category: "Navigation"},
+
+	// Code Execution (CRITICAL)
+	{Name: "eval", Pattern: `eval\s*\(`, Description: "eval code execution", Category: "Execution"},
+	{Name: "new Function", Pattern: `new\s+Function\s*\(`, Description: "Function constructor", Category: "Execution"},
+	{
+		Name:           "setTimeout/setInterval",
+		Pattern:        `set(?:Timeout|Interval)\s*\(`,
+		ExcludePattern: `set(?:Timeout|Interval)\s*\(\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*=>|[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*\s*=>|[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*\s*[,)])`,
+		Description:    "Timer with code string",
+		Category:       "Execution",
+	},
 
 	// DOM HTML Injection (HIGH - direct XSS)
-	{"document.write", `document\.write\s*\(`, "document.write", "DOM"},
-	{"document.writeln", `document\.writeln\s*\(`, "document.writeln", "DOM"},
-	{"insertAdjacentHTML", `\.insertAdjacentHTML\s*\(`, "insertAdjacentHTML", "DOM"},
+	{Name: "document.write", Pattern: `document\.write\s*\(`, Description: "document.write", Category: "DOM"},
+	{Name: "document.writeln", Pattern: `document\.writeln\s*\(`, Description: "document.writeln", Category: "DOM"},
+	{Name: "insertAdjacentHTML", Pattern: `\.insertAdjacentHTML\s*\(`, Description: "insertAdjacentHTML", Category: "DOM"},
+	{Name: "innerHTML =", Pattern: `\.innerHTML\s*\+?=\s*[^=]`, Description: "innerHTML assignment", Category: "DOM"},
+	{Name: "outerHTML =", Pattern: `\.outerHTML\s*\+?=\s*[^=]`, Description: "outerHTML assignment", Category: "DOM"},
+	{Name: "srcdoc =", Pattern: `\.srcdoc\s*=\s*[^=]`, Description: "iframe srcdoc assignment", Category: "DOM"},
+	{Name: "createContextualFragment", Pattern: `\.createContextualFragment\s*\(`, Description: "Range.createContextualFragment", Category: "DOM"},
+	{Name: "parseFromString", Pattern: `\.parseFromString\s*\(`, Description: "DOMParser.parseFromString", Category: "DOM"},
+	{Name: "setAttribute(src/srcdoc/href)", Pattern: `\.setAttribute\s*\(\s*['"](?:src|srcdoc|href)['"]`, Description: "setAttribute URL/HTML attribute", Category: "DOM"},
+	{Name: "script.src =", Pattern: `script[a-zA-Z0-9_$]*\.src\s*=\s*[^=]`, Description: "Dynamic script src", Category: "DOM"},
+	{Name: "iframe.src =", Pattern: `iframe[a-zA-Z0-9_$]*\.src\s*=\s*[^=]`, Description: "Dynamic iframe src", Category: "DOM"},
+	{Name: "frame.src =", Pattern: `frame[a-zA-Z0-9_$]*\.src\s*=\s*[^=]`, Description: "Dynamic frame src", Category: "DOM"},
 
-	// React (MEDIUM)
-	{"dangerouslySetInnerHTML", `dangerouslySetInnerHTML\s*=\s*\{`, "dangerouslySetInnerHTML usage", "React"},
+	// React (MEDIUM) - raw JSX and compiled Webpack/Babel object literals
+	{Name: "dangerouslySetInnerHTML", Pattern: `dangerouslySetInnerHTML\s*[:=]\s*\{`, Description: "dangerouslySetInnerHTML usage", Category: "React"},
 
-	// Vue (MEDIUM)
-	{"v-html", `v-html\s*=`, "v-html directive", "Vue"},
+	// Vue (MEDIUM) - raw directive and compiled render output
+	{Name: "v-html", Pattern: `v-html\s*=`, Description: "v-html directive", Category: "Vue"},
+	{Name: "domProps innerHTML", Pattern: `domProps\s*:\s*\{\s*innerHTML\s*:`, Description: "Compiled Vue domProps innerHTML", Category: "Vue"},
 
 	// Angular (MEDIUM)
-	{"bypassSecurityTrustHtml", `bypassSecurityTrustHtml\s*\(`, "bypassSecurityTrustHtml", "Angular"},
-	{"bypassSecurityTrustScript", `bypassSecurityTrustScript\s*\(`, "bypassSecurityTrustScript", "Angular"},
-	{"bypassSecurityTrustUrl", `bypassSecurityTrustUrl\s*\(`, "bypassSecurityTrustUrl", "Angular"},
-	{"bypassSecurityTrustResourceUrl", `bypassSecurityTrustResourceUrl\s*\(`, "bypassSecurityTrustResourceUrl", "Angular"},
+	{Name: "bypassSecurityTrustHtml", Pattern: `bypassSecurityTrustHtml\s*\(`, Description: "bypassSecurityTrustHtml", Category: "Angular"},
+	{Name: "bypassSecurityTrustScript", Pattern: `bypassSecurityTrustScript\s*\(`, Description: "bypassSecurityTrustScript", Category: "Angular"},
+	{Name: "bypassSecurityTrustUrl", Pattern: `bypassSecurityTrustUrl\s*\(`, Description: "bypassSecurityTrustUrl", Category: "Angular"},
+	{Name: "bypassSecurityTrustResourceUrl", Pattern: `bypassSecurityTrustResourceUrl\s*\(`, Description: "bypassSecurityTrustResourceUrl", Category: "Angular"},
 
 	// jQuery (MEDIUM)
-	{"jQuery.html()", `\$\([^)]+\)\.html\s*\(`, "jQuery .html()", "jQuery"},
-	{"jQuery.append()", `\$\([^)]+\)\.append\s*\(`, "jQuery .append()", "jQuery"},
-	{"jQuery.prepend()", `\$\([^)]+\)\.prepend\s*\(`, "jQuery .prepend()", "jQuery"},
-	{"jQuery.after()", `\$\([^)]+\)\.after\s*\(`, "jQuery .after()", "jQuery"},
-	{"jQuery.before()", `\$\([^)]+\)\.before\s*\(`, "jQuery .before()", "jQuery"},
-	{"jQuery.replaceWith()", `\$\([^)]+\)\.replaceWith\s*\(`, "jQuery .replaceWith()", "jQuery"},
-	{"$.parseHTML", `\$\.parseHTML\s*\(`, "$.parseHTML()", "jQuery"},
+	{Name: "jQuery.html()", Pattern: `\$\([^)]+\)\.html\s*\(`, Description: "jQuery .html()", Category: "jQuery"},
+	{Name: "jQuery.append()", Pattern: `\$\([^)]+\)\.append\s*\(`, Description: "jQuery .append()", Category: "jQuery"},
+	{Name: "jQuery.prepend()", Pattern: `\$\([^)]+\)\.prepend\s*\(`, Description: "jQuery .prepend()", Category: "jQuery"},
+	{Name: "jQuery.after()", Pattern: `\$\([^)]+\)\.after\s*\(`, Description: "jQuery .after()", Category: "jQuery"},
+	{Name: "jQuery.before()", Pattern: `\$\([^)]+\)\.before\s*\(`, Description: "jQuery .before()", Category: "jQuery"},
+	{Name: "jQuery.replaceWith()", Pattern: `\$\([^)]+\)\.replaceWith\s*\(`, Description: "jQuery .replaceWith()", Category: "jQuery"},
+	{Name: "$.parseHTML", Pattern: `\$\.parseHTML\s*\(`, Description: "$.parseHTML()", Category: "jQuery"},
+	{Name: "jQuery().html()", Pattern: `jQuery\([^)]+\)\.html\s*\(`, Description: "jQuery .html()", Category: "jQuery"},
+	{Name: "jQuery().append()", Pattern: `jQuery\([^)]+\)\.append\s*\(`, Description: "jQuery .append()", Category: "jQuery"},
+	{Name: "jQuery().prepend()", Pattern: `jQuery\([^)]+\)\.prepend\s*\(`, Description: "jQuery .prepend()", Category: "jQuery"},
+	{Name: "jQuery().after()", Pattern: `jQuery\([^)]+\)\.after\s*\(`, Description: "jQuery .after()", Category: "jQuery"},
+	{Name: "jQuery().before()", Pattern: `jQuery\([^)]+\)\.before\s*\(`, Description: "jQuery .before()", Category: "jQuery"},
+	{Name: "jQuery().replaceWith()", Pattern: `jQuery\([^)]+\)\.replaceWith\s*\(`, Description: "jQuery .replaceWith()", Category: "jQuery"},
+	{Name: "jQuery.parseHTML()", Pattern: `jQuery\.parseHTML\s*\(`, Description: "jQuery.parseHTML()", Category: "jQuery"},
 }
 
 var sinkRules = compile(SinkDefinitions)
